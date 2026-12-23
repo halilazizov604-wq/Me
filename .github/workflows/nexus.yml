@@ -1,0 +1,62 @@
+name: NEXUS Launcher APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "ZalithLauncher2 dalı / etiketi / commit"
+        default: main
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Motor kaynağını indir
+        uses: actions/checkout@v5
+        with:
+          repository: ZalithLauncher/ZalithLauncher2
+          ref: ${{ inputs.ref }}
+          submodules: recursive
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Rust ve cargo-ndk
+        run: |
+          rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+          cargo install cargo-ndk --locked
+
+      - name: NEXUS adını uygula
+        run: |
+          P=ZalithLauncher/gradle.properties
+          G=ZalithLauncher/build.gradle.kts
+          sed -i "s|^launcher_name=.*|launcher_name=NexusLauncher|" $P
+          sed -i "s|^launcher_app_name=.*|launcher_app_name=NEXUS LAUNCHER|" $P
+          sed -i "s|^launcher_short_name=.*|launcher_short_name=NEXUS|" $P
+          sed -i "s|^url_home=.*|url_home=${{ github.server_url }}/${{ github.repository }}|" $P
+          sed -i -E 's|^([[:space:]]*applicationId[[:space:]]*=[[:space:]]*).*|\1"com.nexus.launcher"|' $G
+          grep -q '^launcher_app_name=NEXUS' $P || { echo "::error::Ad anahtarı bulunamadı"; exit 1; }
+          grep -q 'com.nexus.launcher' $G || echo "::warning::Paket adı değiştirilemedi"
+
+      - name: APK derle
+        env:
+          OAUTH_CLIENT_ID: ${{ secrets.OAUTH_CLIENT_ID }}
+          CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
+        run: bash gradlew ZalithLauncher:assembleDebug -Darch=arm64 --stacktrace
+
+      - name: Kontrol et ve paketle
+        run: |
+          mkdir out
+          cp "$(find ZalithLauncher/build/outputs/apk -name '*.apk' | head -n1)" out/NEXUS-LAUNCHER-debug.apk
+          unzip -l out/NEXUS-LAUNCHER-debug.apk | grep -iE 'runtime|jre' || echo "::warning::APK içinde Java runtime görünmüyor"
+          git rev-parse HEAD > out/motor-commit.txt
+          cd out && sha256sum NEXUS-LAUNCHER-debug.apk > SHA256.txt
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: NEXUS-LAUNCHER-debug
+          path: out/
+          if-no-files-found: error
